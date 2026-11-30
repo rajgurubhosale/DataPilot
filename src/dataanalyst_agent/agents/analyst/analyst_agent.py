@@ -1,7 +1,5 @@
 from langchain_core.output_parsers import PydanticOutputParser
-from langchain_core.tools import retriever
 import re
-import os
 from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
@@ -37,13 +35,13 @@ class AnalystAgent:
     Agent that generates Python analysis code, runs it in a Docker sandbox,
     and iteratively self-corrects based on errors.
     """
-    def __init__(self):
+    def __init__(self, model=None, sandbox: SandBox | None = None):
 
-        self.model = get_model()
+        self.model = model or get_model()
         self.parser = PydanticOutputParser(pydantic_object=AnalysisCode)
         self.structured_model = self.model.with_structured_output(AnalysisCode)
 
-        self.sandbox = SandBox()
+        self.sandbox = sandbox or SandBox()
         
         self.prompt = ChatPromptTemplate.from_messages([
             SystemMessage(content=SYSTEM_PROMPT),
@@ -82,29 +80,50 @@ class AnalystAgent:
 
 
     def analysis_worker(self, plan: dict, csv_path: str, max_attempts: int = 3) -> SubAgentOutput:
-        
-        columns = plan.get("required_cols")
 
-        schema = pd.read_csv(csv_path, nrows=2)[columns].dtypes.to_string()
+        question_text = plan.get("question") or plan.get("query") or ""
+        chart_hint = plan.get("chart_hint")
+        raw_columns = plan.get("required_cols") or []
+
+        sample_df = pd.read_csv(csv_path, nrows=2)
+        columns = [c for c in raw_columns if c in sample_df.columns]
+        if not columns:
+            return SubAgentOutput(
+                question=question_text,
+                columns=raw_columns,
+                success=False,
+                code=None,
+                attempts=0,
+                figure=None,
+                facts=None,
+                error=f"None of the planned columns exist in CSV: {raw_columns}",
+                chart_hint=chart_hint,
+            )
+
+        schema = sample_df[columns].dtypes.to_string()
 
         messages = self.prompt.format_messages(
             schema=schema,
-            question=plan.get("question"),
+            question=question_text,
             columns=columns,
-            chart_hint=plan.get("chart_hint", "Pick the best fit chart according to question"),
+            chart_hint=chart_hint or "Pick the best fit chart according to question",
             format_instructions=self.parser.get_format_instructions()
         )
 
         last_error = ""
         code = None
 
-        chart_hint = plan.get("chart_hint")
-
         for attempt in range(1, max_attempts + 1):
             try:
                 reply = self.structured_model.invoke(messages)
             except Exception as e:
                 last_error = f"LLM generation/parsing error: {e}"
+                messages.append(
+                    HumanMessage(
+                        f"Your previous response could not be parsed ({e}). "
+                        "Return valid structured output with a complete Python script in `code`."
+                    )
+                )
                 continue
             code = self.clean_code(reply.code)
             if not code:
@@ -150,7 +169,7 @@ class AnalystAgent:
 
         
         return SubAgentOutput(
-            question=plan.get("question"),
+            question=question_text,
             columns=columns,
             success=False,
             code=code,

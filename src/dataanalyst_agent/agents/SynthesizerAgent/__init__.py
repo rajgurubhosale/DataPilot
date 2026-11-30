@@ -1,3 +1,3 @@
-from .agent import synthesize, ExecutiveInsights
+from .agent import SynthesizerAgent, ExecutiveInsights
 
-__all__ = ["synthesize", "ExecutiveInsights"]
+__all__ = ["SynthesizerAgent", "ExecutiveInsights"]

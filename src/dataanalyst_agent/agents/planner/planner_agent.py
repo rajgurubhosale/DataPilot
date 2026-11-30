@@ -1,42 +1,37 @@
 from pydantic import BaseModel
 from typing import Literal
 import io
-from langchain.agents import create_agent
 from .planner_prompt import PLANNER_PROMPT
 import pandas as pd
 from dataanalyst_agent.models import get_model
 from dotenv import load_dotenv
-import os
 
 load_dotenv()
 
-
-df = pd.read_csv(r'D:\DataAnalyst Agent\data\churn-bigml-80.csv')
-
 ChartHint = Literal["bar", "line", "scatter", "box", "histogram", "heatmap", "pareto"]
+
 
 class Question(BaseModel):
     question: str
     required_cols: list[str]
     why_it_matters: str
-    chart_hint: ChartHint = "bar"   
+    chart_hint: ChartHint = "bar"
+
 
 class Plan(BaseModel):
-    questions: list[Question]  
+    questions: list[Question]
 
 
-def read_feature_info(df):
+def read_feature_info(df: pd.DataFrame) -> dict:
     """Get dataset overview: sample rows, column types, missing-value % and
     unique counts per feature. Features flagged unreliable must not be analysed."""
-
-    NAN_LIMIT=10
+    nan_limit = 10
 
     buf = io.StringIO()
-
     df.info(buf=buf)
 
     nan_pct = (df.isna().mean() * 100).round(1)
-    unreliable = nan_pct[nan_pct > NAN_LIMIT].index.tolist()
+    unreliable = nan_pct[nan_pct > nan_limit].index.tolist()
 
     return {
         "sample_head": df.head(5).to_string(max_colwidth=30),
@@ -47,26 +42,36 @@ def read_feature_info(df):
         "nan_pct": nan_pct.to_dict(),
     }
 
-model = get_model()
 
-def plan_questions(df, model, target):
-    profile = read_feature_info(df)
+class PlannerAgent:
+    """Generates a schema-validated set of analytical questions for a dataset."""
 
-    prompt = PLANNER_PROMPT.format(
-        description=profile,
-        target_variable=target,
-    )
-    
-    structured_model = model.with_structured_output(Plan)
-    result = structured_model.invoke(prompt)
+    def __init__(self, model=None):
+        self.model = model or get_model()
+        self.structured_model = self.model.with_structured_output(Plan)
 
-    return result
+    def plan(self, df: pd.DataFrame, target: str) -> Plan:
+        """Profile the dataframe and return questions with valid schema columns."""
+        profile = read_feature_info(df)
+        prompt = PLANNER_PROMPT.format(
+            description=profile,
+            target_variable=target,
+        )
+        result = self.structured_model.invoke(prompt)
+
+        valid_cols = set(df.columns)
+        for q in result.questions:
+            q.required_cols = [c for c in q.required_cols if c in valid_cols]
+        result.questions = [q for q in result.questions if q.required_cols]
+
+        return result
+
 
 if __name__ == "__main__":
-    result = plan_questions(df,model,target='Churn')
-    print(result)
-    plan = plan_questions(df, model, target="Churn")
+    sample_df = pd.read_csv(r"D:\DataAnalyst Agent\data\churn-bigml-80.csv")
+    planner = PlannerAgent()
+    plan = planner.plan(sample_df, target="Churn")
 
     for q in plan.questions:
-        print(q.query)
+        print(q.question)
         print(q.required_cols)

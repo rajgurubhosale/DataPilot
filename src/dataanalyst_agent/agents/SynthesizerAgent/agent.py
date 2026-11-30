@@ -20,41 +20,46 @@ class ExecutiveInsights(BaseModel):
     )
 
 
-def synthesize(final_json_path: Path | str, target_col: str) -> ExecutiveInsights | None:
+class SynthesizerAgent:
+    """Synthesizes verified analysis findings into an executive summary."""
 
-    """
-    Takes a saved JSON file path, extracts questions & facts, uses the LLM to generate
-    high-level business insights, and saves them in the same run directory.
+    def __init__(self, model=None):
+        self.model = model or get_model()
+        self.structured_model = self.model.with_structured_output(ExecutiveInsights)
 
-    """
-    path = Path(final_json_path)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+    def synthesize(self, final_json_path: Path | str, target_col: str) -> ExecutiveInsights | None:
+        """
+        Takes a saved JSON file path, extracts questions & facts, uses the LLM to generate
+        high-level business insights, and saves them in the same run directory.
+        """
+        path = Path(final_json_path)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
 
-        lines = []
-        for qid, q in data.get("questions", {}).items():
-            facts = q.get("facts")
-            if q.get("success") and facts:
-                lines.append(
-                    f"[{qid}] {q.get('question', '')} -> {facts.get('answer', '')} "
-                    f"| Numbers: {facts.get('key_numbers', {})}"
-                )
+            lines = []
+            for qid, q in data.get("questions", {}).items():
+                facts = q.get("facts")
+                if q.get("success") and facts:
+                    lines.append(
+                        f"[{qid}] {q.get('question', '')} -> {facts.get('answer', '')} "
+                        f"| Numbers: {facts.get('key_numbers', {})}"
+                    )
 
-        if not lines:
-            logger.warning(f"Synthesizer: no successful analyses in '{path}'.")
+            if not lines:
+                logger.warning(f"Synthesizer: no successful analyses in '{path}'.")
+                return None
+
+            prompt = (
+                f"{PROMPT}\n\nDataset: {data.get('dataset', 'Unknown')}\n"
+                f"Target: {target_col}\n\nFindings:\n" + "\n".join(lines)
+            )
+            result = self.structured_model.invoke(prompt)
+
+            out = path.with_name("executive_insights.json")
+            out.write_text(json.dumps(result.model_dump(), indent=2), encoding="utf-8")
+            logger.info(f"Synthesizer: saved insights to '{out}'")
+            return result
+
+        except Exception:
+            logger.exception("Synthesizer failed")
             return None
-
-        prompt = (
-            f"{PROMPT}\n\nDataset: {data.get('dataset', 'Unknown')}\n"
-            f"Target: {target_col}\n\nFindings:\n" + "\n".join(lines)
-        )
-        result = get_model().with_structured_output(ExecutiveInsights).invoke(prompt)
-
-        out = path.with_name("executive_insights.json")
-        out.write_text(json.dumps(result.model_dump(), indent=2), encoding="utf-8")
-        logger.info(f"Synthesizer: saved insights to '{out}'")
-        return result
-
-    except Exception:
-        logger.exception("Synthesizer failed")             
-        return None

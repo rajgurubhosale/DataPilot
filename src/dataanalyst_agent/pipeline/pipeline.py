@@ -1,23 +1,23 @@
 
-# run sub agents pipline
-# run sub agents in parrlarl in 4 sliding window!!
-# and return the code  save it into the dir
-# with diff files with question no as fiename
-# and metadat with the question and columns and code
-# at last combine this code
-# and pass this  code with the final agent that create dashboard:)
-# and send this dashboard to the frontend and render
+# one llm can dio multiple questions so it will reduce the llm cost
+# dashboard should be better cleaner insights just like the power bi dashboard
+
+# planner 
+# planner.plan questions()x`s`
+# every calass should be like this 
+
+
 import json
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-import os
 import pandas as pd
 from dotenv import load_dotenv
 
 from dataanalyst_agent.config import read_config_file
 from dataanalyst_agent.agents.analyst.analyst_agent import AnalystAgent
-from dataanalyst_agent.agents.planner.planner_agent import plan_questions, model as planner_model
-from dataanalyst_agent.agents.SynthesizerAgent import synthesize
+from dataanalyst_agent.agents.planner import PlannerAgent
+from dataanalyst_agent.agents.SynthesizerAgent import SynthesizerAgent
+from dataanalyst_agent.pipeline.schemas import SubAgentOutput
 from dataanalyst_agent.logger import logger
 
 load_dotenv()
@@ -27,7 +27,9 @@ class AnalystDashboardPipeline:
     """Run sub-agents and return the final dashboard code ready to post on UI."""
 
     def __init__(self, run_id: str, csv_path: str | Path, target_column: str | None = None):
+        self.planner = PlannerAgent()
         self.agent = AnalystAgent()
+        self.synthesizer = SynthesizerAgent()
         self.target_column = target_column
 
         config = read_config_file()
@@ -69,7 +71,7 @@ class AnalystDashboardPipeline:
         with open(file_path, "w", encoding="utf-8") as f:
             json.dump(payload, f, indent=2)
 
-        insights = synthesize(file_path, target_col=self.target_column)
+        insights = self.synthesizer.synthesize(file_path, target_col=self.target_column)
         if insights:
             payload["executive_insights"] = insights.model_dump()
             with open(file_path, "w", encoding="utf-8") as f:
@@ -94,16 +96,40 @@ class AnalystDashboardPipeline:
             logger.info(f"<- [Docker] Finished: {q_text} | {status} (Attempts: {res.attempts})")
             return res
 
-        with ThreadPoolExecutor(max_workers=self.max_workers) as pool:
-            results = list(pool.map(run_single_question_sandbox, plan))
+        results = []
+        with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
+            futures = [
+                (item, executor.submit(run_single_question_sandbox, item))
+                for item in plan
+            ]
+            for item, future in futures:
+                try:
+                    results.append(future.result())
+                except Exception as e:
+                    item_dict = item.model_dump() if hasattr(item, "model_dump") else item
+                    logger.exception(f"Worker crashed unexpectedly for: {item_dict.get('question', '')[:50]}")
+                    results.append(
+                        SubAgentOutput(
+                            question=item_dict.get("question", "Unknown question"),
+                            columns=item_dict.get("required_cols", []),
+                            success=False,
+                            code=None,
+                            figure=None,
+                            facts=None,
+                            attempts=1,
+                            error=f"Unexpected worker crash: {e}",
+                            chart_hint=item_dict.get("chart_hint"),
+                        )
+                    )
 
         saved_file, payload = self._save_code_to_final_dir(results)
-
+        
         return {
             "run_id": self.run_id,
             "file_path": str(saved_file),
-            "data": payload,  # Full dictionary with {"q1": ..., "q2": ...}
+            "data": payload,  
         }
+    
 
     def run(self, target_column: str | None = None) -> dict:
         """End-to-end execution: plans questions using PlannerAgent and executes sandbox analysis."""
@@ -113,7 +139,7 @@ class AnalystDashboardPipeline:
 
         logger.info(f"Step 1: Planner is analyzing profile for target='{target}'...")
         df = pd.read_csv(self.csv_path)
-        plan = plan_questions(df=df, model=planner_model, target=target)
+        plan = self.planner.plan(df=df, target=target)
         logger.info(f"Step 1 Complete: Planner generated {len(plan.questions)} questions.")
 
         logger.info(f"Step 2: Running Pipeline across {self.max_workers} Docker workers...")

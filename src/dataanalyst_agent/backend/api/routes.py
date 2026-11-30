@@ -5,7 +5,6 @@ from .schemas import DashboardRequest
 from pathlib import Path
 import uuid
 from dataanalyst_agent.pipeline import AnalystDashboardPipeline
-from dataanalyst_agent.agents.planner.planner_agent import plan_questions, model
 import json
 from fastapi.responses import JSONResponse
 from dataanalyst_agent.config import read_config_file

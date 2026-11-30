@@ -1,8 +1,6 @@
-# SANDBOX IMAGE
 FROM python:3.11-slim
 
 WORKDIR /sandbox
-# create the new user instead directly using the ROOT becuase the agent code can be malicious and the root have all acccess
 
 RUN useradd -m -s /bin/bash sandbox
 
