@@ -8,15 +8,18 @@
 
 
 import json
+import time
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 from dotenv import load_dotenv
 
 from dataanalyst_agent.config import read_config_file
+from dataanalyst_agent.models import get_model
 from dataanalyst_agent.agents.analyst.analyst_agent import AnalystAgent
 from dataanalyst_agent.agents.planner import PlannerAgent
 from dataanalyst_agent.agents.SynthesizerAgent import SynthesizerAgent
+from dataanalyst_agent.pipeline.metrics import TokenUsageTracker
 from dataanalyst_agent.pipeline.schemas import SubAgentOutput
 from dataanalyst_agent.logger import logger
 
@@ -27,9 +30,15 @@ class AnalystDashboardPipeline:
     """Run sub-agents and return the final dashboard code ready to post on UI."""
 
     def __init__(self, run_id: str, csv_path: str | Path, target_column: str | None = None):
-        self.planner = PlannerAgent()
-        self.agent = AnalystAgent()
-        self.synthesizer = SynthesizerAgent()
+        self.tracker = TokenUsageTracker()
+        base_model = get_model()
+
+        self.planner = PlannerAgent(model=base_model)
+        self.agent = AnalystAgent(model=base_model)
+        self.synthesizer = SynthesizerAgent(model=base_model)
+
+        for agent in (self.planner, self.agent, self.synthesizer):
+            agent.structured_model = agent.structured_model.with_config({"callbacks": [self.tracker]})
         self.target_column = target_column
 
         config = read_config_file()
@@ -79,7 +88,7 @@ class AnalystDashboardPipeline:
 
         return file_path, payload
 
-    def run_all_questions(self, plan: list[dict]) -> dict:
+    def run_all_questions(self, plan: list[dict], full_schema: str | None = None) -> dict:
 
         def run_single_question_sandbox(item):
             if hasattr(item, "model_dump"):
@@ -90,7 +99,12 @@ class AnalystDashboardPipeline:
             q_text = item_dict.get("question", "")[:50]
             logger.info(f"-> [Docker] Starting: {q_text}...")
 
-            res = self.agent.analysis_worker(item_dict, self.csv_path, max_attempts=3)
+            res = self.agent.analysis_worker(
+                item_dict,
+                self.csv_path,
+                max_attempts=3,
+                full_schema=full_schema,
+            )
 
             status = "[PASS]" if res.success else f"[FAIL] ({res.error})"
             logger.info(f"<- [Docker] Finished: {q_text} | {status} (Attempts: {res.attempts})")
@@ -137,13 +151,18 @@ class AnalystDashboardPipeline:
         if not target:
             raise ValueError("target_column must be specified at initialization or passed to run().")
 
+        start_time = time.perf_counter()
         logger.info(f"Step 1: Planner is analyzing profile for target='{target}'...")
         df = pd.read_csv(self.csv_path)
+        full_schema = df.dtypes.to_string()
         plan = self.planner.plan(df=df, target=target)
         logger.info(f"Step 1 Complete: Planner generated {len(plan.questions)} questions.")
 
         logger.info(f"Step 2: Running Pipeline across {self.max_workers} Docker workers...")
-        return self.run_all_questions(plan.questions)
+        output = self.run_all_questions(plan.questions, full_schema=full_schema)
+
+        logger.info(self.tracker.format_summary(time.perf_counter() - start_time))
+        return output
 
 
 if __name__ == "__main__":

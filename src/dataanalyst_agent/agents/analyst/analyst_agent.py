@@ -1,4 +1,3 @@
-from langchain_core.output_parsers import PydanticOutputParser
 import re
 from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
@@ -38,14 +37,13 @@ class AnalystAgent:
     def __init__(self, model=None, sandbox: SandBox | None = None):
 
         self.model = model or get_model()
-        self.parser = PydanticOutputParser(pydantic_object=AnalysisCode)
         self.structured_model = self.model.with_structured_output(AnalysisCode)
 
         self.sandbox = sandbox or SandBox()
         
         self.prompt = ChatPromptTemplate.from_messages([
             SystemMessage(content=SYSTEM_PROMPT),
-            ("human", "{schema}\n\n## Your question\n{question}\nSuggested chart: {chart_hint}\nUse columns: {columns}\n\n{format_instructions}"),
+            ("human", "{schema}\n\n## Your question\n{question}\nSuggested chart: {chart_hint}\nUse columns: {columns}"),
         ])
 
         self.footer = FOOTER    
@@ -79,7 +77,13 @@ class AnalystAgent:
         raise ValueError("No __RESULT__ line found in sandbox output")
 
 
-    def analysis_worker(self, plan: dict, csv_path: str, max_attempts: int = 3) -> SubAgentOutput:
+    def analysis_worker(
+        self,
+        plan: dict,
+        csv_path: str,
+        max_attempts: int = 3,
+        full_schema: str | None = None,
+    ) -> SubAgentOutput:
 
         question_text = plan.get("question") or plan.get("query") or ""
         chart_hint = plan.get("chart_hint")
@@ -100,14 +104,13 @@ class AnalystAgent:
                 chart_hint=chart_hint,
             )
 
-        schema = sample_df[columns].dtypes.to_string()
+        schema = full_schema if full_schema is not None else sample_df[columns].dtypes.to_string()
 
         messages = self.prompt.format_messages(
             schema=schema,
             question=question_text,
             columns=columns,
             chart_hint=chart_hint or "Pick the best fit chart according to question",
-            format_instructions=self.parser.get_format_instructions()
         )
 
         last_error = ""
