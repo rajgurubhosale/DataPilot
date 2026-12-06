@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Literal
 import io
 from .planner_prompt import PLANNER_PROMPT
@@ -16,6 +16,10 @@ class Question(BaseModel):
     required_cols: list[str]
     why_it_matters: str
     chart_hint: ChartHint = "bar"
+    analysis_hint: str = Field(
+        default="",
+        description="Compute + plot + report instruction: exact calculation, chart/filter rule, and key numbers for facts",
+    )
 
 
 class Plan(BaseModel):
@@ -33,10 +37,24 @@ def read_feature_info(df: pd.DataFrame) -> dict:
     nan_pct = (df.isna().mean() * 100).round(1)
     unreliable = nan_pct[nan_pct > nan_limit].index.tolist()
 
+    sample_values = {
+        col: df[col].dropna().unique().tolist()[:15]
+        for col in df.columns
+        if df[col].nunique(dropna=True) <= 15
+    }
+    num_df = df.select_dtypes(include="number")
+    numeric_summary = (
+        num_df.agg(["min", "median", "max"]).round(2).to_dict()
+        if not num_df.empty
+        else {}
+    )
+
     return {
         "sample_head": df.head(5).to_string(max_colwidth=30),
         "features_info": buf.getvalue(),
         "unique_counts": df.nunique().to_dict(),
+        "sample_values": sample_values,
+        "numeric_summary": numeric_summary,
         "unreliable_features": unreliable,
         "duplicate_rows": int(df.duplicated().sum()),
         "nan_pct": nan_pct.to_dict(),

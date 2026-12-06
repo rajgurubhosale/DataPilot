@@ -3,5 +3,6 @@ backend-app:
   max_upload_size_mb: 25
 
 pipeline:
-  max_workers: 4
+  max_workers: 8
+  batch_size: 3
   output_filename: "final_output.json"

@@ -7,11 +7,13 @@ load_dotenv()
 
 
 
-def get_model():
+def get_model(reasoning_effort: str | None = None):
+    kwargs = {"reasoning_effort": reasoning_effort} if reasoning_effort is not None else {}
     return ChatOpenAI(
         model=os.getenv("MESHAPI_MODEL_NAME"),
         api_key=os.getenv("MESHAPI_API_KEY"),
         base_url=os.getenv("MESHAPI_BASE_URL"),
         max_retries=4,
-        temperature=0.3
+        temperature=0.3,
+        **kwargs,
     )

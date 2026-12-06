@@ -34,3 +34,13 @@ class PipelineOutput(BaseModel):
 class AnalysisCode(BaseModel):
     approach: str = Field(description="One sentence: how you will answer the question")
     code: str = Field(description="Complete Python script as plain text, with no markdown fences")
+
+
+class QuestionScript(BaseModel):
+    qid: str = Field(description="Exact question ID, e.g. q1")
+    approach: str = Field(description="One sentence: how you will answer the question")
+    code: str = Field(description="Complete Python script as plain text, with no markdown fences")
+
+
+class BatchAnalysisCode(BaseModel):
+    items: list[QuestionScript]

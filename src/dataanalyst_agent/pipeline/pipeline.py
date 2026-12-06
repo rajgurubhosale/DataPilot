@@ -20,7 +20,6 @@ from dataanalyst_agent.agents.analyst.analyst_agent import AnalystAgent
 from dataanalyst_agent.agents.planner import PlannerAgent
 from dataanalyst_agent.agents.SynthesizerAgent import SynthesizerAgent
 from dataanalyst_agent.pipeline.metrics import TokenUsageTracker
-from dataanalyst_agent.pipeline.schemas import SubAgentOutput
 from dataanalyst_agent.logger import logger
 
 load_dotenv()
@@ -31,20 +30,25 @@ class AnalystDashboardPipeline:
 
     def __init__(self, run_id: str, csv_path: str | Path, target_column: str | None = None):
         self.tracker = TokenUsageTracker()
-        base_model = get_model()
+        planner_model = get_model(reasoning_effort="high")
+        worker_model = get_model(reasoning_effort="low")
 
-        self.planner = PlannerAgent(model=base_model)
-        self.agent = AnalystAgent(model=base_model)
-        self.synthesizer = SynthesizerAgent(model=base_model)
+        self.planner = PlannerAgent(model=planner_model)
+        self.agent = AnalystAgent(model=worker_model)
+        self.synthesizer = SynthesizerAgent(model=worker_model)
 
         for agent in (self.planner, self.agent, self.synthesizer):
             agent.structured_model = agent.structured_model.with_config({"callbacks": [self.tracker]})
+        self.agent.batch_structured_model = self.agent.batch_structured_model.with_config(
+            {"callbacks": [self.tracker]}
+        )
         self.target_column = target_column
 
         config = read_config_file()
         pipe_cfg = config.get("pipeline", {})
 
-        self.max_workers = int(pipe_cfg.get("max_workers", 4))
+        self.max_workers = int(pipe_cfg.get("max_workers", 8))
+        self.batch_size = int(pipe_cfg.get("batch_size", 3))
         self.output_filename = pipe_cfg.get("output_filename", "final_output.json")
 
         csv_file = Path(csv_path).resolve()
@@ -89,59 +93,67 @@ class AnalystDashboardPipeline:
         return file_path, payload
 
     def run_all_questions(self, plan: list[dict], full_schema: str | None = None) -> dict:
+        schema = full_schema or pd.read_csv(self.csv_path, nrows=2).dtypes.to_string()
+        indexed = [
+            (f"q{i}", item.model_dump() if hasattr(item, "model_dump") else item)
+            for i, item in enumerate(plan, 1)
+        ]
+        batches = [indexed[i:i + self.batch_size] for i in range(0, len(indexed), self.batch_size)]
+        results_by_qid: dict = {}
 
-        def run_single_question_sandbox(item):
-            if hasattr(item, "model_dump"):
-                item_dict = item.model_dump() 
-            else:
-                item_dict = item
+        def _run_batch(args):
+            idx, batch = args
+            if 0 < idx <= self.max_workers:
+                time.sleep((idx - 1) * 0.3)
+            logger.info(f"-> [Batch {idx + 1}/{len(batches)}] Running {len(batch)} questions...")
+            try:
+                batch_out = self.agent.analysis_batch_worker(batch, self.csv_path, full_schema=schema)
+            except Exception as e:
+                logger.exception("Batch crashed unexpectedly")
+                batch_out = {qid: self.agent.make_output(item, error=f"Batch crash: {e}") for qid, item in batch}
+            passed = sum(1 for r in batch_out.values() if r.success)
+            logger.info(f"<- [Batch {idx + 1}/{len(batches)}] {passed}/{len(batch)} passed")
+            for qid, r in batch_out.items():
+                if not r.success:
+                    err_lines = (r.error or "Unknown error").strip().splitlines()
+                    logger.warning(f"  [{qid}] batch failed: {err_lines[-1][:200]}")
+                    logger.debug(f"  [{qid}] full batch error:\n{r.error}")
+            return batch_out
 
-            q_text = item_dict.get("question", "")[:50]
-            logger.info(f"-> [Docker] Starting: {q_text}...")
+        def _retry_one(args):
+            qid, item = args
+            try:
+                res = self.agent.analysis_worker(item, self.csv_path, max_attempts=2, full_schema=schema)
+                res.attempts += 1
+                status = "[PASS]" if res.success else f"[FAIL] ({(res.error or '').strip().splitlines()[-1][:150]})"
+                logger.info(f"  [{qid}] retry {status} (Attempts: {res.attempts})")
+                return qid, res
+            except Exception as e:
+                logger.exception(f"Retry crashed for {qid}")
+                return qid, self.agent.make_output(item, error=f"Retry crash: {e}")
 
-            res = self.agent.analysis_worker(
-                item_dict,
-                self.csv_path,
-                max_attempts=3,
-                full_schema=full_schema,
-            )
-
-            status = "[PASS]" if res.success else f"[FAIL] ({res.error})"
-            logger.info(f"<- [Docker] Finished: {q_text} | {status} (Attempts: {res.attempts})")
-            return res
-
-        results = []
+        indexed_batches = list(enumerate(batches))
         with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
-            futures = [
-                (item, executor.submit(run_single_question_sandbox, item))
-                for item in plan
-            ]
-            for item, future in futures:
-                try:
-                    results.append(future.result())
-                except Exception as e:
-                    item_dict = item.model_dump() if hasattr(item, "model_dump") else item
-                    logger.exception(f"Worker crashed unexpectedly for: {item_dict.get('question', '')[:50]}")
-                    results.append(
-                        SubAgentOutput(
-                            question=item_dict.get("question", "Unknown question"),
-                            columns=item_dict.get("required_cols", []),
-                            success=False,
-                            code=None,
-                            figure=None,
-                            facts=None,
-                            attempts=1,
-                            error=f"Unexpected worker crash: {e}",
-                            chart_hint=item_dict.get("chart_hint"),
-                        )
-                    )
+            if indexed_batches:
+                logger.info("Warming up KV cache with Batch 1...")
+                results_by_qid.update(_run_batch(indexed_batches[0]))
+            if len(indexed_batches) > 1:
+                for batch_out in executor.map(_run_batch, indexed_batches[1:]):
+                    results_by_qid.update(batch_out)
 
+            failed = [(qid, item) for qid, item in indexed if not results_by_qid[qid].success]
+            if failed:
+                logger.info(f"Retrying {len(failed)} failed question(s) individually...")
+                for qid, res in executor.map(_retry_one, failed):
+                    results_by_qid[qid] = res
+
+        results = [results_by_qid[qid] for qid, _ in indexed]
         saved_file, payload = self._save_code_to_final_dir(results)
-        
+
         return {
             "run_id": self.run_id,
             "file_path": str(saved_file),
-            "data": payload,  
+            "data": payload,
         }
     
 

@@ -59,4 +59,5 @@ Return a structured Plan containing a list of questions, each with:
 - required_cols: list of exact column names from the schema
 - why_it_matters: one short sentence on the decision it informs
 - chart_hint: one of ['bar', 'line', 'scatter', 'box', 'histogram', 'heatmap', 'pareto']
+- analysis_hint: 1 short plain-English Compute + Plot + Report instruction telling the coder what to calculate, how to group/filter/plot, and which key numbers to report in facts (e.g. "Compute churn rate (%) per State for states with >=10 rows, plot top 15 sorted descending as horizontal bars, and report top state %, lowest state %, and overall % in facts.")
 """
