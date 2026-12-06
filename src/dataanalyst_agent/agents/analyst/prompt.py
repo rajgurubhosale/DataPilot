@@ -49,6 +49,7 @@ Write a complete Python script that:
 - Never pass a raw dataframe with more than 500 rows to any px.* call, and never
   build a trace from a raw column with more than 1,000 values.
 - box: precompute q1/median/q3/fences per group and draw with go.Box. Do NOT use px.box on raw rows.
+  Never pass a list of colors to go.Box (`marker_color` / `line_color` only accept a single color string per trace; omit it or use one `go.Box` trace per group).
   Example pattern:
   ```python
   g = df.groupby("Churn label")["Account length"]

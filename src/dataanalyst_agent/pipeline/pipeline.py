@@ -101,6 +101,14 @@ class AnalystDashboardPipeline:
         batches = [indexed[i:i + self.batch_size] for i in range(0, len(indexed), self.batch_size)]
         results_by_qid: dict = {}
 
+        def _short_err(err: str | None) -> str:
+            lines = [l.strip() for l in (err or "Unknown error").splitlines() if l.strip()]
+            idx = next(
+                (i for i in range(len(lines) - 1, -1, -1) if "Error:" in lines[i] or "Exception:" in lines[i]),
+                len(lines) - 1,
+            )
+            return " ".join(lines[idx:idx + 2])[:200] if lines else "Unknown error"
+
         def _run_batch(args):
             idx, batch = args
             if 0 < idx <= self.max_workers:
@@ -115,8 +123,7 @@ class AnalystDashboardPipeline:
             logger.info(f"<- [Batch {idx + 1}/{len(batches)}] {passed}/{len(batch)} passed")
             for qid, r in batch_out.items():
                 if not r.success:
-                    err_lines = (r.error or "Unknown error").strip().splitlines()
-                    logger.warning(f"  [{qid}] batch failed: {err_lines[-1][:200]}")
+                    logger.warning(f"  [{qid}] batch failed: {_short_err(r.error)}")
                     logger.debug(f"  [{qid}] full batch error:\n{r.error}")
             return batch_out
 
@@ -125,7 +132,7 @@ class AnalystDashboardPipeline:
             try:
                 res = self.agent.analysis_worker(item, self.csv_path, max_attempts=2, full_schema=schema)
                 res.attempts += 1
-                status = "[PASS]" if res.success else f"[FAIL] ({(res.error or '').strip().splitlines()[-1][:150]})"
+                status = "[PASS]" if res.success else f"[FAIL] ({_short_err(res.error)[:150]})"
                 logger.info(f"  [{qid}] retry {status} (Attempts: {res.attempts})")
                 return qid, res
             except Exception as e:
