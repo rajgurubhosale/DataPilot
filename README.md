@@ -74,3 +74,15 @@ uv run streamlit run src/dataanalyst_agent/frontend/app.py
 ```
 
 Open `http://localhost:8501`, upload your dataset (CSV up to 25 MB), and view your automated executive analysis.
+
+---
+
+## 🗺️ Future Scope: Interactive BI Dashboard Upgrade
+
+### Planned Views
+
+| Tab | Purpose | Key Features |
+| :--- | :--- | :--- |
+| **1. Executive Dashboard** | Power BI-Style View | • **Top Bar:** Global filters (Date range, Category dropdowns) + Aggregation toggle (`Sum`, `Avg`, `Count`, `Median`).<br>• **KPI Strip:** 4–5 metric cards (e.g., Total Revenue, Avg Order Value, % Growth).<br>• **2x2 Chart Grid:** 4 interactive Plotly charts with click-to-cross-filter. |
+| **2. Business Insights** | High-Impact Questions | • 5–8 auto-generated questions focused on revenue, cost, or churn.<br>• Structured cards: **Question → Chart → Key Finding → 1 Actionable Recommendation**. |
+| **3. Ask DataPilot** | Sandboxed Q&A | • Custom Q&A chat running in isolated Docker sandboxes.<br>• Optional custom prompt/questions at upload to guide initial analysis.<br>• **"Pin to Dashboard"** button to save any custom chart directly into Tab 1. |
