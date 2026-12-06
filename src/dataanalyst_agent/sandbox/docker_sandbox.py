@@ -1,15 +1,22 @@
 import docker
 import json
 import tempfile
+import threading
+import time
 from pathlib import Path
 import shutil
 import requests
 
+_STATS_HOOK = (
+    "import atexit, json, resource\nfrom pathlib import Path\n"
+    "atexit.register(lambda: Path('/out/_stats.json').write_text("
+    "json.dumps({'peak_ram_mb': round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)})))\n"
+)
+
 
 class SandBox:
     """sandbox env for running code"""
-    def __init__(
-        self,image: str = "sandbox:latest",mem_limit: str = "512m",pids_limit: int = 50,tmpfs_size: str = "64m"):
+    def __init__(self, image: str = "sandbox:latest", mem_limit: str = "512m", pids_limit: int = 50, tmpfs_size: str = "64m"):
 
         self.image = image
         self.mem_limit = mem_limit
@@ -20,6 +27,22 @@ class SandBox:
             self.client.ping()
         except Exception:
             raise ConnectionError("Docker is not running. Please start Docker Desktop before running the pipeline.")
+        self._lock = threading.Lock()
+        self.image_size_mb = round(self.client.images.get(self.image).attrs.get("Size", 0) / 1_000_000, 1)
+        self.reset()
+
+    def reset(self) -> None:
+        with self._lock:
+            self.containers = 0
+            self.total_time_s = 0.0
+            self.max_peak_ram_mb = 0.0
+
+    def summary(self) -> str:
+        return (
+            f"Docker Summary   | Image: {self.image_size_mb:.1f} MB | "
+            f"Containers: {self.containers} | Total Time: {self.total_time_s:.2f}s | "
+            f"Max Peak RAM: {self.max_peak_ram_mb:.1f} MB"
+        )
 
 
     def run_code_in_sandbox(
@@ -51,7 +74,7 @@ class SandBox:
         code_file = sandbox_dir / "script.py"
 
         with open(code_file, "w", encoding="utf-8") as f:
-            f.write(code + "\n" + footer)
+            f.write((_STATS_HOOK if collect_out_files else "") + code + "\n" + footer)
 
         volumes = {
             str(sandbox_dir): {"bind": "/sandbox", "mode": "ro"},
@@ -63,6 +86,7 @@ class SandBox:
             out_dir.mkdir()
             volumes[str(out_dir)] = {"bind": "/out", "mode": "rw"}
 
+        t0 = time.perf_counter()
         container = None
         try:
             container = self.client.containers.run(
@@ -129,6 +153,11 @@ class SandBox:
                         out_files[p.name] = json.loads(p.read_text(encoding="utf-8"))
                     except Exception:
                         pass
+            peak = float(out_files.pop("_stats.json", {}).get("peak_ram_mb") or 0.0)
+            with self._lock:
+                self.containers += 1
+                self.total_time_s += time.perf_counter() - t0
+                self.max_peak_ram_mb = max(self.max_peak_ram_mb, peak)
             res["out_files"] = out_files
             shutil.rmtree(tmp_dir, ignore_errors=True)
 

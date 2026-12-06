@@ -163,6 +163,7 @@ class AnalystDashboardPipeline:
         if not target:
             raise ValueError("target_column must be specified at initialization or passed to run().")
 
+        self.agent.sandbox.reset()
         start_time = time.perf_counter()
         logger.info(f"Step 1: Planner is analyzing profile for target='{target}'...")
         df = pd.read_csv(self.csv_path)
@@ -174,6 +175,7 @@ class AnalystDashboardPipeline:
         output = self.run_all_questions(plan.questions, full_schema=full_schema)
 
         logger.info(self.tracker.format_summary(time.perf_counter() - start_time))
+        logger.info(self.agent.sandbox.summary())
         return output
 
 
