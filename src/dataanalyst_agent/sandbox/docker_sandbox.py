@@ -105,7 +105,6 @@ class SandBox:
                 read_only=True,
                 pids_limit=self.pids_limit,
                 tmpfs={"/tmp": f"size={self.tmpfs_size}"},
-                environment={"MPLCONFIGDIR": "/tmp"},
             )
 
             # wait(timeout=...) only abandons our wait; it does NOT stop the

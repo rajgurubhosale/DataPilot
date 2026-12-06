@@ -40,9 +40,10 @@ class SynthesizerAgent:
             for qid, q in data.get("questions", {}).items():
                 facts = q.get("facts")
                 if q.get("success") and facts:
+                    cav = f" | Caveat: {c}" if (c := facts.get("caveats")) else ""
                     lines.append(
                         f"[{qid}] {q.get('question', '')} -> {facts.get('answer', '')} "
-                        f"| Numbers: {facts.get('key_numbers', {})}"
+                        f"| Numbers: {facts.get('key_numbers', {})}{cav}"
                     )
 
             if not lines:

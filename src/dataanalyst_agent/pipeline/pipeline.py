@@ -35,7 +35,7 @@ class AnalystDashboardPipeline:
 
         self.planner = PlannerAgent(model=planner_model)
         self.agent = AnalystAgent(model=worker_model)
-        self.synthesizer = SynthesizerAgent(model=worker_model)
+        self.synthesizer = SynthesizerAgent(model=get_model(reasoning_effort="low", model_name="google/gemini-3.5-flash-lite"))
 
         for agent in (self.planner, self.agent, self.synthesizer):
             agent.structured_model = agent.structured_model.with_config({"callbacks": [self.tracker]})

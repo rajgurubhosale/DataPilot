@@ -12,7 +12,7 @@ number in these findings was computed from the data. You are summarizing results
    - Merge related findings into a single cohesive takeaway.
    - Do NOT include trivial or obvious observations (e.g. skip raw minute-to-charge correlations).
    - Include the question ids cited in brackets at the end of each finding, e.g. (q1, q4).
-   - If there is a critical data-reliability caveat, include it as the final finding.
+   - Only include a final data-reliability finding when dropped rows, excluded groups, or failed columns meaningfully limit the results (skip if 0 rows were dropped).
 3. actionable_insights: concrete next steps, each starting with Investigate, Test, Monitor or Prioritize,
    and each tied to the finding that motivates it.
 
